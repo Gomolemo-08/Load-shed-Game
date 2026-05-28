@@ -1,0 +1,1099 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LoadShed — Eskom Crisis Simulator</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Teko:wght@400;600;700&family=Roboto+Condensed:wght@300;400;700&display=swap" rel="stylesheet" />
+  <style>
+    /* ============================================================
+       DESIGN TOKENS — edit here to restyle the whole game
+    ============================================================ */
+    :root {
+      --bg:           #675390;   /* page background */
+      --panel:        #111418;   /* sidebar / header bg */
+      --card:         #181c22;   /* card / source bg */
+      --border:       #2a3040;   /* default border */
+      --glow-amber:   #f5a623;   /* accent / score */
+      --glow-red:     #e03c3c;   /* danger / riot */
+      --glow-green:   #2ecc71;   /* powered / ok */
+      --glow-blue:    #4a9eff;   /* wire / level */
+      --text:         #c8d0dc;   /* primary text */
+      --muted:        #5a6880;   /* secondary text */
+      --power-on:     #2ecc71;
+      --power-off:    #333a48;
+    }
+
+    /* ============================================================
+       RESET & BASE
+    ============================================================ */
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: 'Roboto Condensed', sans-serif;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: flex-start;
+    }
+
+    /* ============================================================
+       GAME SHELL
+    ============================================================ */
+    #game-root {
+      width: 100%;
+      max-width: 900px;
+      min-height: 100vh;
+      position: relative;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* CRT scanlines overlay */
+    .scanlines {
+      position: absolute; inset: 0; pointer-events: none; z-index: 100;
+      background: repeating-linear-gradient(
+        0deg, transparent, transparent 2px,
+        rgba(0,0,0,0.06) 2px, rgba(0,0,0,0.06) 4px
+      );
+    }
+
+    /* ============================================================
+       HEADER
+    ============================================================ */
+    .hdr {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 16px;
+      border-bottom: 1px solid var(--border);
+      background: var(--panel);
+      flex-shrink: 0;
+    }
+
+    .logo {
+      font-family: 'Teko', sans-serif;
+      font-size: 28px;
+      font-weight: 700;
+      color: var(--glow-amber);
+      letter-spacing: 2px;
+      text-transform: uppercase;
+      line-height: 1;
+    }
+    .logo span { color: var(--glow-red); }
+
+    .logo-sub {
+      font-size: 10px;
+      color: var(--muted);
+      letter-spacing: 1px;
+      margin-top: 1px;
+    }
+
+    .stage-badge {
+      font-family: 'Share Tech Mono', monospace;
+      font-size: 11px;
+      background: var(--glow-red);
+      color: #fff;
+      padding: 3px 10px;
+      border-radius: 3px;
+      letter-spacing: 1px;
+      animation: pulse-red 1.5s ease-in-out infinite;
+    }
+    @keyframes pulse-red { 0%,100%{opacity:1} 50%{opacity:0.55} }
+
+    .hdr-stats { display: flex; gap: 20px; align-items: center; }
+
+    .stat { text-align: center; }
+    .stat-val {
+      font-family: 'Share Tech Mono', monospace;
+      font-size: 20px;
+      font-weight: bold;
+      line-height: 1;
+    }
+    .stat-lbl {
+      font-size: 9px;
+      color: var(--muted);
+      letter-spacing: 1px;
+      text-transform: uppercase;
+    }
+
+    /* Timer bar */
+    .timer-bar-wrap { height: 3px; background: var(--border); flex-shrink: 0; }
+    .timer-bar-fill { height: 100%; transition: width 0.5s linear, background 0.5s; }
+
+    /* ============================================================
+       MAIN 3-COLUMN LAYOUT
+    ============================================================ */
+    .game-layout {
+      display: grid;
+      grid-template-columns: 200px 1fr 175px;
+      flex: 1;
+      overflow: hidden;
+    }
+
+    /* ============================================================
+       LEFT SIDEBAR — Power Sources
+    ============================================================ */
+    .sidebar {
+      background: var(--panel);
+      border-right: 1px solid var(--border);
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      overflow-y: auto;
+    }
+
+    .sidebar-title {
+      font-family: 'Share Tech Mono', monospace;
+      font-size: 10px;
+      color: var(--muted);
+      letter-spacing: 2px;
+      text-transform: uppercase;
+    }
+
+    /* Power source card */
+    .power-source {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 10px;
+      cursor: pointer;
+      transition: border-color 0.15s, opacity 0.15s;
+      position: relative;
+    }
+    .power-source.active  { border-color: var(--glow-green); }
+    .power-source.depleted { opacity: 0.4; cursor: not-allowed; }
+    .power-source:not(.depleted):hover { border-color: var(--glow-amber); }
+
+    .ps-name {
+      font-family: 'Teko', sans-serif;
+      font-size: 16px;
+      font-weight: 600;
+      letter-spacing: 0.5px;
+      line-height: 1;
+      margin-bottom: 2px;
+    }
+    .ps-output {
+      font-family: 'Share Tech Mono', monospace;
+      font-size: 11px;
+      color: var(--glow-amber);
+    }
+    .ps-bar {
+      height: 4px;
+      background: var(--border);
+      border-radius: 2px;
+      margin-top: 6px;
+      overflow: hidden;
+    }
+    .ps-fill { height: 100%; border-radius: 2px; transition: width 0.3s; }
+    .ps-fill.green { background: var(--glow-green); }
+    .ps-fill.amber { background: var(--glow-amber); }
+    .ps-fill.red   { background: var(--glow-red); }
+
+    .indicator {
+      position: absolute; right: 8px; top: 8px;
+      width: 8px; height: 8px; border-radius: 50%;
+      background: var(--power-off);
+    }
+    .indicator.on {
+      background: var(--glow-green);
+      box-shadow: 0 0 6px var(--glow-green);
+    }
+
+    /* Capacity summary */
+    .capacity-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-family: 'Share Tech Mono', monospace;
+      font-size: 11px;
+      padding: 4px 0;
+      border-bottom: 1px solid var(--border);
+    }
+    .capacity-row:last-child { border-bottom: none; }
+    .cap-label { color: var(--muted); }
+    .cap-val        { color: var(--glow-amber); }
+    .cap-val.ok     { color: var(--glow-green); }
+    .cap-val.over   { color: var(--glow-red); }
+
+    /* ============================================================
+       CENTER — SVG Grid
+    ============================================================ */
+    .grid-wrap {
+      position: relative;
+      overflow: hidden;
+      background: #0d1018;
+      background-image:
+        linear-gradient(rgba(74,158,255,0.04) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(74,158,255,0.04) 1px, transparent 1px);
+      background-size: 40px 40px;
+    }
+
+    .grid-svg { width: 100%; height: 100%; display: block; }
+
+    /* Wire animation */
+    .wire-active {
+      stroke-dasharray: 6 4;
+      animation: flow 0.6s linear infinite;
+    }
+    @keyframes flow { from{stroke-dashoffset:10} to{stroke-dashoffset:0} }
+
+    /* ============================================================
+       RIGHT PANEL — Objectives + Log + Buttons
+    ============================================================ */
+    .rpanel {
+      background: var(--panel);
+      border-left: 1px solid var(--border);
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      overflow-y: auto;
+    }
+
+    .rpanel-title {
+      font-family: 'Share Tech Mono', monospace;
+      font-size: 10px;
+      color: var(--muted);
+      letter-spacing: 2px;
+      text-transform: uppercase;
+    }
+
+    .objective-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 10px;
+      font-size: 12px;
+      line-height: 1.5;
+    }
+    .obj-row { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; font-size: 12px; }
+    .obj-dot { width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; }
+    .obj-dot.done    { background: var(--glow-green); }
+    .obj-dot.pending { background: var(--muted); }
+    .obj-dot.fail    { background: var(--glow-red); }
+
+    /* Event log */
+    .event-log {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      padding: 8px;
+      font-family: 'Share Tech Mono', monospace;
+      font-size: 10px;
+      color: var(--muted);
+      flex: 1;
+      overflow-y: auto;
+      line-height: 1.9;
+      min-height: 80px;
+      max-height: 180px;
+    }
+    .log-entry        { display: block; }
+    .log-entry.warn   { color: var(--glow-amber); }
+    .log-entry.danger { color: var(--glow-red); }
+    .log-entry.good   { color: var(--glow-green); }
+
+    /* Buttons */
+    .btn {
+      font-family: 'Teko', sans-serif;
+      font-size: 16px;
+      font-weight: 600;
+      letter-spacing: 1px;
+      text-transform: uppercase;
+      border: none;
+      border-radius: 4px;
+      padding: 8px 12px;
+      cursor: pointer;
+      width: 100%;
+      transition: filter 0.15s, background 0.15s;
+    }
+    .btn-primary { background: var(--glow-amber); color: #000; }
+    .btn-primary:hover { filter: brightness(1.12); }
+    .btn-danger  { background: var(--glow-red); color: #fff; }
+    .btn-danger:hover { filter: brightness(1.12); }
+    .btn-ghost   { background: transparent; color: var(--text); border: 1px solid var(--border); }
+    .btn-ghost:hover { border-color: var(--text); }
+
+    /* ============================================================
+       OVERLAY (start / win / lose / help)
+    ============================================================ */
+    .overlay {
+      position: absolute; inset: 0; z-index: 200;
+      display: flex; align-items: center; justify-content: center;
+      background: rgba(0,0,0,0.88);
+    }
+
+    .overlay-box {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 28px;
+      max-width: 340px;
+      width: 90%;
+      text-align: center;
+    }
+
+    .overlay-title {
+      font-family: 'Teko', sans-serif;
+      font-size: 36px;
+      font-weight: 700;
+      letter-spacing: 2px;
+      line-height: 1;
+      margin-bottom: 10px;
+    }
+
+    .overlay-sub {
+      font-size: 13px;
+      color: var(--muted);
+      line-height: 1.7;
+      margin-bottom: 20px;
+    }
+
+    .level-badge {
+      display: inline-block;
+      font-family: 'Share Tech Mono', monospace;
+      font-size: 11px;
+      background: var(--glow-blue);
+      color: #fff;
+      padding: 4px 14px;
+      border-radius: 20px;
+      margin-bottom: 14px;
+    }
+
+    .joke-line {
+      font-family: 'Share Tech Mono', monospace;
+      font-size: 11px;
+      color: var(--glow-amber);
+      margin-bottom: 16px;
+      padding: 8px;
+      border: 1px solid rgba(245,166,35,0.3);
+      border-radius: 4px;
+      line-height: 1.5;
+    }
+
+    /* Score grid in overlay */
+    .score-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      margin-bottom: 16px;
+    }
+    .score-cell {
+      background: var(--card);
+      border-radius: 6px;
+      padding: 10px;
+      text-align: center;
+    }
+    .score-val {
+      font-family: 'Share Tech Mono', monospace;
+      font-size: 22px;
+    }
+    .score-lbl {
+      font-size: 9px;
+      color: var(--muted);
+      letter-spacing: 1px;
+    }
+
+    /* Bounce animation for capacity warning */
+    @keyframes bounce {
+      0%{transform:scale(1)} 50%{transform:scale(1.2)} 100%{transform:scale(1)}
+    }
+    .bounce { animation: bounce 0.3s ease-out; }
+  </style>
+</head>
+<body>
+
+<div id="game-root">
+  <div class="scanlines"></div>
+
+  <!-- HEADER -->
+  <div class="hdr">
+    <div>
+      <div class="logo">LOAD<span>SHED</span></div>
+      <div class="logo-sub">ESKOM CRISIS SIMULATOR</div>
+    </div>
+    <div class="stage-badge" id="stage-badge">STAGE 6</div>
+    <div class="hdr-stats">
+      <div class="stat">
+        <div class="stat-val" id="stat-score" style="color:var(--glow-amber)">0</div>
+        <div class="stat-lbl">Score</div>
+      </div>
+      <div class="stat">
+        <div class="stat-val" id="stat-level" style="color:var(--glow-blue)">1</div>
+        <div class="stat-lbl">Level</div>
+      </div>
+      <div class="stat">
+        <div class="stat-val" id="stat-timer" style="color:var(--glow-red)">60</div>
+        <div class="stat-lbl">Secs</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="timer-bar-wrap">
+    <div class="timer-bar-fill" id="timer-bar" style="width:100%;background:var(--glow-green)"></div>
+  </div>
+
+  <!-- MAIN LAYOUT -->
+  <div class="game-layout" style="min-height:560px">
+
+    <!-- ── LEFT: Power Sources ── -->
+    <div class="sidebar">
+      <div class="sidebar-title">Power Sources</div>
+
+      <div class="power-source active" id="src-0" onclick="toggleSource(0)">
+        <div class="indicator on" id="src-ind-0"></div>
+        <div class="ps-name">Koeberg</div>
+        <div class="ps-output" id="src-out-0">12 MW</div>
+        <div class="ps-bar"><div class="ps-fill green" id="src-bar-0" style="width:90%"></div></div>
+      </div>
+
+      <div class="power-source" id="src-1" onclick="toggleSource(1)">
+        <div class="indicator" id="src-ind-1"></div>
+        <div class="ps-name">Diesel Gen</div>
+        <div class="ps-output" id="src-out-1">8 MW</div>
+        <div class="ps-bar"><div class="ps-fill amber" id="src-bar-1" style="width:65%"></div></div>
+      </div>
+
+      <div class="power-source" id="src-2" onclick="toggleSource(2)">
+        <div class="indicator" id="src-ind-2"></div>
+        <div class="ps-name">Solar Array</div>
+        <div class="ps-output" id="src-out-2">4 MW</div>
+        <div class="ps-bar"><div class="ps-fill amber" id="src-bar-2" style="width:40%"></div></div>
+      </div>
+
+      <div class="power-source depleted" id="src-3">
+        <div class="indicator" id="src-ind-3"></div>
+        <div class="ps-name">Medupi</div>
+        <div class="ps-output" id="src-out-3" style="color:var(--glow-red)">OFFLINE</div>
+        <div class="ps-bar"><div class="ps-fill red" id="src-bar-3" style="width:8%"></div></div>
+      </div>
+
+      <!-- Add more sources here — just copy a .power-source block and add to SOURCES array -->
+
+      <div style="margin-top:auto;padding-top:8px">
+        <div class="capacity-row">
+          <span class="cap-label">Available</span>
+          <span class="cap-val ok" id="cap-avail">24 MW</span>
+        </div>
+        <div class="capacity-row">
+          <span class="cap-label">Allocated</span>
+          <span class="cap-val" id="cap-alloc">0 MW</span>
+        </div>
+        <div class="capacity-row">
+          <span class="cap-label">Surplus</span>
+          <span class="cap-val" id="cap-surplus">24 MW</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- ── CENTER: SVG Grid ── -->
+    <div class="grid-wrap" id="grid-wrap">
+      <svg class="grid-svg" id="grid-svg"
+           viewBox="0 0 310 580"
+           xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5"
+                  markerWidth="5" markerHeight="5" orient="auto">
+            <path d="M2 1L8 5L2 9" fill="none" stroke="context-stroke"
+                  stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+          </marker>
+        </defs>
+
+        <!-- Substation node -->
+        <g id="substation">
+          <rect x="115" y="16" width="80" height="44" rx="4"
+                fill="#1a2030" stroke="#4a9eff" stroke-width="1.5"/>
+          <text x="155" y="33" text-anchor="middle"
+                font-family="Share Tech Mono" font-size="9"
+                fill="#4a9eff" letter-spacing="1">SUBSTATION</text>
+          <text x="155" y="48" text-anchor="middle"
+                font-family="Teko" font-size="14" font-weight="600"
+                fill="#c8d0dc">Grid Node</text>
+        </g>
+
+        <!-- Dynamic layers — populated by JS -->
+        <g id="wires-layer"></g>
+        <g id="houses-layer"></g>
+      </svg>
+    </div>
+
+    <!-- ── RIGHT: Objectives + Log ── -->
+    <div class="rpanel">
+      <div class="rpanel-title">Objectives</div>
+
+      <div class="objective-card" id="objectives-card">
+        <div class="obj-row" id="obj-0"><div class="obj-dot pending"></div><span>Power hospital</span></div>
+        <div class="obj-row" id="obj-1"><div class="obj-dot pending"></div><span>Power 3 homes</span></div>
+        <div class="obj-row" id="obj-2"><div class="obj-dot pending"></div><span>Avoid 2 riots</span></div>
+        <div class="obj-row" id="obj-3"><div class="obj-dot pending"></div><span>Use ≤ capacity</span></div>
+      </div>
+
+      <div class="rpanel-title">Event Log</div>
+      <div class="event-log" id="event-log">
+        <span class="log-entry warn">▶ Stage 6 declared.</span><br>
+        <span class="log-entry">▶ Suburbs bracing...</span><br>
+        <span class="log-entry warn">▶ Braai fires lit.</span><br>
+      </div>
+
+      <button class="btn btn-primary" onclick="endRound()">SUBMIT SCHEDULE</button>
+      <button class="btn btn-ghost"   onclick="showHelp()">HOW TO PLAY</button>
+    </div>
+  </div>
+
+  <!-- OVERLAY (start / win / lose / help) -->
+  <div class="overlay" id="overlay">
+    <div class="overlay-box" id="overlay-box">
+      <div class="overlay-title">LOAD<span style="color:var(--glow-red)">SHED</span></div>
+      <div class="level-badge">ESKOM CRISIS SIMULATOR</div>
+      <div class="joke-line" id="ol-joke">"Eskom: Keeping South Africa in the dark since load shedding."</div>
+      <div class="overlay-sub">
+        Click power sources to activate them.<br>
+        Click houses on the grid to route power.<br>
+        Prioritize hospitals &amp; schools.<br>
+        Don't let anger meters fill — riots cost you!
+      </div>
+      <button class="btn btn-primary" onclick="startGame()">FLIP THE SWITCH ⚡</button>
+    </div>
+  </div>
+</div><!-- /#game-root -->
+
+<!-- ================================================================
+     GAME LOGIC — edit values and configs below
+================================================================ -->
+<script>
+// ----------------------------------------------------------------
+// JOKES — add / remove freely
+// ----------------------------------------------------------------
+const JOKES = [
+  '"Load shedding: South Africa\'s original intermittent fasting."',
+  '"New Eskom slogan: Together, Saving Power You Didn\'t Ask to Save."',
+  '"Stage 6: Now with artisanal darkness."',
+  '"Candle sales up 400%. Thanks, Eskom."',
+  '"South Africa: Where the sun goes down twice a day."',
+  '"Eskom helpline hold time: 4 hours. Battery life: 2 hours."',
+  '"Generator economy growing faster than the actual economy."',
+  '"New national hobby: Staring at the inverter LED."',
+  '"Load shedding schedule PDF — 47 pages, updated daily."',
+  '"SARS wants their tax. Eskom wants your candles."',
+];
+
+// ----------------------------------------------------------------
+// LEVEL CONFIGS
+// stage          — display label only
+// houses         — number of houses on the grid (max = HOUSE_TYPES.length)
+// timeLimit      — seconds per round
+// capacity       — total MW available at start (sources can add more)
+// requiredPowered— minimum houses that must be powered to pass
+// ----------------------------------------------------------------
+const LEVEL_CONFIGS = [
+  { stage:"STAGE 2", houses:4, timeLimit:70, requiredPowered:3 },
+  { stage:"STAGE 4", houses:6, timeLimit:60, requiredPowered:4 },
+  { stage:"STAGE 6", houses:8, timeLimit:50, requiredPowered:5 },
+  { stage:"STAGE 6+", houses:9, timeLimit:45, requiredPowered:5 },
+];
+
+// ----------------------------------------------------------------
+// HOUSE TYPES
+// demand      — MW drawn when powered
+// priority    — "critical" | "high" | "medium" | "low"
+//               critical = gold border, always required for pass
+// icon        — emoji displayed on the tile
+// riotThresh  — anger level (0–10) at which a riot triggers
+// angerRate   — how fast anger rises per tick when unpowered
+// ----------------------------------------------------------------
+const HOUSE_TYPES = [
+  { name:"Hospital",   demand:6, priority:"critical", icon:"🏥", riotThresh:4, angerRate:0.8 },
+  { name:"School",     demand:4, priority:"critical", icon:"🏫", riotThresh:5, angerRate:0.5 },
+  { name:"Flats",      demand:3, priority:"high",     icon:"🏢", riotThresh:6, angerRate:0.6 },
+  { name:"Tavern",     demand:2, priority:"medium",   icon:"🍺", riotThresh:3, angerRate:1.1 },
+  { name:"Mall",       demand:5, priority:"medium",   icon:"🏬", riotThresh:5, angerRate:0.4 },
+  { name:"House A",    demand:2, priority:"low",      icon:"🏠", riotThresh:7, angerRate:0.3 },
+  { name:"House B",    demand:2, priority:"low",      icon:"🏡", riotThresh:7, angerRate:0.3 },
+  { name:"House C",    demand:2, priority:"low",      icon:"🏘", riotThresh:7, angerRate:0.3 },
+  { name:"Police Stn", demand:3, priority:"high",     icon:"🚔", riotThresh:9, angerRate:0.1 },
+];
+
+// ----------------------------------------------------------------
+// POWER SOURCES
+// mw      — megawatts provided when active
+// active  — starts on?
+// depleted— permanently unavailable (greyed out)
+// color   — bar colour (css color string)
+// ----------------------------------------------------------------
+const SOURCES_TEMPLATE = [
+  { name:"Koeberg",  mw:12, active:true,  depleted:false, color:"#2ecc71" },
+  { name:"Diesel",   mw:8,  active:false, depleted:false, color:"#f5a623" },
+  { name:"Solar",    mw:4,  active:false, depleted:false, color:"#4a9eff" },
+  { name:"Medupi",   mw:0,  active:false, depleted:true,  color:"#e03c3c" },
+];
+
+// ----------------------------------------------------------------
+// SCORING WEIGHTS — tweak to rebalance
+// ----------------------------------------------------------------
+const SCORE = {
+  hospital:   200,   // bonus for powering hospital
+  perHouse:   50,    // per powered house
+  underCap:   100,   // bonus for staying within capacity
+  perSecLeft: 3,     // per remaining second
+};
+
+// ================================================================
+// INTERNAL STATE — don't edit unless you know what you're doing
+// ================================================================
+let state = {
+  level:0, score:0, timeLeft:70,
+  houses:[], sources:[],
+  riots:0, running:false,
+  timer:null, angerTick:null,
+};
+
+// ================================================================
+// CAPACITY HELPERS
+// ================================================================
+function getAvailableMW() {
+  return state.sources.reduce((s,src)=> s + (src.active && !src.depleted ? src.mw : 0), 0);
+}
+function getAllocatedMW() {
+  return state.houses.reduce((s,h)=> s + (h.powered ? h.demand : 0), 0);
+}
+
+// ================================================================
+// LEVEL BUILDER
+// ================================================================
+function getHousePositions(count) {
+  const cols = count <= 4 ? 2 : 3;
+  const colW = count <= 4 ? 105 : 90;
+  const startX = count <= 4 ? 50 : 20;
+  const startY = 90;
+  const rowH = count <= 6 ? 110 : 90;
+  return Array.from({length:count},(_,i)=>({
+    x: startX + (i % cols) * colW,
+    y: startY + Math.floor(i / cols) * rowH,
+  }));
+}
+
+function buildLevel(lvl) {
+  const cfg = LEVEL_CONFIGS[Math.min(lvl, LEVEL_CONFIGS.length-1)];
+  const shuffled = [...HOUSE_TYPES].sort(()=>Math.random()-0.5).slice(0, cfg.houses);
+  const positions = getHousePositions(cfg.houses);
+
+  state.houses = shuffled.map((h,i)=>({
+    ...h, id:i, powered:false, anger:0, rioted:false,
+    x:positions[i].x, y:positions[i].y,
+  }));
+  state.sources = SOURCES_TEMPLATE.map(s=>({...s}));
+  state.timeLeft = cfg.timeLimit;
+  state.riots = 0;
+
+  document.getElementById('stage-badge').textContent = cfg.stage;
+  document.getElementById('stat-level').textContent  = lvl + 1;
+  document.getElementById('timer-bar').style.width   = '100%';
+  document.getElementById('timer-bar').style.background = 'var(--glow-green)';
+
+  updateSourceUI();
+  renderGrid();
+  updateCapacityUI();
+  updateObjectives();
+}
+
+// ================================================================
+// SVG GRID RENDERER
+// ================================================================
+function renderGrid() {
+  const wires  = document.getElementById('wires-layer');
+  const houses = document.getElementById('houses-layer');
+  wires.innerHTML  = '';
+  houses.innerHTML = '';
+
+  const sx = 155, sy = 60; // substation centre
+
+  state.houses.forEach((h,i)=>{
+    const hcx = h.x + 38;
+    const hcy = h.y + 28;
+
+    // Wire
+    const wire = document.createElementNS('http://www.w3.org/2000/svg','line');
+    wire.setAttribute('x1', sx);
+    wire.setAttribute('y1', sy);
+    wire.setAttribute('x2', hcx);
+    wire.setAttribute('y2', h.y);
+    wire.setAttribute('stroke', h.powered ? '#4a9eff' : '#2a3040');
+    wire.setAttribute('stroke-width', h.powered ? '1.5' : '1');
+    wire.setAttribute('id', `wire-${i}`);
+    if (h.powered) wire.classList.add('wire-active');
+    wires.appendChild(wire);
+
+    // House tile
+    const g = document.createElementNS('http://www.w3.org/2000/svg','g');
+    g.setAttribute('id', `house-${i}`);
+    g.setAttribute('transform', `translate(${h.x},${h.y})`);
+    g.setAttribute('onclick', `toggleHouse(${i})`);
+    g.style.cursor = h.rioted ? 'not-allowed' : 'pointer';
+
+    const bg      = h.powered ? '#1a2d1a' : '#1a1c24';
+    const border  = h.powered ? '#2ecc71' : h.rioted ? '#e03c3c' : '#2a3040';
+    const bw      = h.priority === 'critical' ? '2' : '1';
+    const txtCol  = h.powered ? '#c8d0dc' : '#5a6880';
+    const angerW  = Math.min(68, (h.anger / 10) * 68).toFixed(1);
+    const angerCol= h.anger > 7 ? '#e03c3c' : h.anger > 4 ? '#f5a623' : '#5a6880';
+    const dotCol  = h.powered ? '#2ecc71' : '#333a48';
+    const dotGlow = h.powered ? 'opacity="0.9"' : '';
+
+    g.innerHTML = `
+      <rect width="76" height="56" rx="5"
+            fill="${bg}" stroke="${border}" stroke-width="${bw}"/>
+      <text x="38" y="16" text-anchor="middle"
+            font-family="Roboto Condensed" font-size="18"
+            dominant-baseline="middle">${h.icon}</text>
+      <text x="38" y="29" text-anchor="middle"
+            font-family="Roboto Condensed" font-size="9" font-weight="700"
+            fill="${txtCol}" letter-spacing="0.5">${h.name.toUpperCase()}</text>
+      <text x="38" y="40" text-anchor="middle"
+            font-family="Share Tech Mono" font-size="8"
+            fill="#f5a623">${h.demand}MW${h.priority==='critical'?' ⚡':''}</text>
+      <rect x="4"  y="46" width="68" height="5" rx="2" fill="#1e2530"/>
+      <rect x="4"  y="46" width="${angerW}" height="5" rx="2"
+            fill="${angerCol}" id="anger-${i}"/>
+      <circle cx="68" cy="8" r="5" fill="${dotCol}" ${dotGlow}/>
+      ${h.rioted ? '<text x="38" y="26" text-anchor="middle" font-family="Share Tech Mono" font-size="8" fill="#e03c3c" font-weight="bold">⚡ RIOT</text>' : ''}
+    `;
+    houses.appendChild(g);
+  });
+}
+
+// ================================================================
+// PLAYER INTERACTIONS
+// ================================================================
+function toggleHouse(id) {
+  if (!state.running) return;
+  const h = state.houses[id];
+  if (h.rioted) return;
+
+  if (!h.powered) {
+    if (getAllocatedMW() + h.demand > getAvailableMW()) {
+      addLog(`⚠ Not enough power for ${h.name}!`, 'warn');
+      const el = document.getElementById('cap-surplus');
+      el.classList.add('bounce');
+      setTimeout(()=>el.classList.remove('bounce'), 400);
+      return;
+    }
+  }
+
+  h.powered = !h.powered;
+  if (h.powered) {
+    h.anger = Math.max(0, h.anger - 2);
+    addLog(`✓ Power routed to ${h.name}`, 'good');
+  } else {
+    addLog(`✗ Power cut from ${h.name}`, 'warn');
+  }
+  renderGrid();
+  updateCapacityUI();
+  updateObjectives();
+}
+
+function toggleSource(id) {
+  if (!state.running) return;
+  const s = state.sources[id];
+  if (s.depleted) { addLog('⚠ Source unavailable!', 'danger'); return; }
+  s.active = !s.active;
+
+  // Auto-shed if we're now over capacity
+  if (!s.active) {
+    let over = getAllocatedMW() - getAvailableMW();
+    for (let i = state.houses.length - 1; i >= 0 && over > 0; i--) {
+      if (state.houses[i].powered) {
+        state.houses[i].powered = false;
+        over -= state.houses[i].demand;
+        addLog(`⚡ ${state.houses[i].name} auto-disconnected!`, 'danger');
+      }
+    }
+  }
+
+  updateSourceUI();
+  updateCapacityUI();
+  renderGrid();
+  updateObjectives();
+}
+
+// ================================================================
+// UI UPDATERS
+// ================================================================
+function updateSourceUI() {
+  state.sources.forEach((s,i)=>{
+    const el  = document.getElementById(`src-${i}`);
+    const ind = document.getElementById(`src-ind-${i}`);
+    if (!el) return;
+    el.className = 'power-source'
+      + (s.active && !s.depleted ? ' active' : '')
+      + (s.depleted ? ' depleted' : '');
+    ind.className = 'indicator' + (s.active && !s.depleted ? ' on' : '');
+    document.getElementById(`src-out-${i}`).textContent =
+      s.depleted ? 'OFFLINE' : `${s.mw} MW`;
+  });
+}
+
+function updateCapacityUI() {
+  const avail   = getAvailableMW();
+  const alloc   = getAllocatedMW();
+  const surplus = avail - alloc;
+
+  document.getElementById('cap-avail').textContent = avail + ' MW';
+
+  const allocEl = document.getElementById('cap-alloc');
+  allocEl.textContent = alloc + ' MW';
+  allocEl.className = 'cap-val' + (alloc > avail ? ' over' : alloc > avail * 0.8 ? '' : ' ok');
+
+  const surpEl = document.getElementById('cap-surplus');
+  surpEl.textContent = surplus + ' MW';
+  surpEl.className = 'cap-val' + (surplus < 0 ? ' over' : surplus < 4 ? '' : ' ok');
+}
+
+function updateObjectives() {
+  const cfg          = LEVEL_CONFIGS[Math.min(state.level, LEVEL_CONFIGS.length-1)];
+  const poweredCount = state.houses.filter(h=>h.powered).length;
+  const hospitalOk   = state.houses.find(h=>h.name==='Hospital')?.powered ?? true;
+  const underCap     = getAllocatedMW() <= getAvailableMW();
+  const riotsOk      = state.riots < 2;
+
+  setObj(0, hospitalOk,                          'Power hospital');
+  setObj(1, poweredCount >= cfg.requiredPowered, `Power ${cfg.requiredPowered} homes (${poweredCount}/${cfg.requiredPowered})`);
+  setObj(2, riotsOk,                             `Avoid 2 riots (${state.riots}/2)`);
+  setObj(3, underCap,                            'Stay within capacity');
+}
+
+function setObj(i, done, label) {
+  const row = document.getElementById(`obj-${i}`);
+  if (!row) return;
+  row.querySelector('.obj-dot').className = 'obj-dot ' + (done ? 'done' : 'pending');
+  row.querySelector('span').textContent = label;
+}
+
+function addLog(msg, cls='') {
+  const log = document.getElementById('event-log');
+  const el  = document.createElement('span');
+  el.className = 'log-entry' + (cls ? ' '+cls : '');
+  el.textContent = '▶ ' + msg;
+  log.appendChild(el);
+  log.appendChild(document.createElement('br'));
+  log.scrollTop = log.scrollHeight;
+}
+
+// ================================================================
+// TIMERS
+// ================================================================
+function startTimer() {
+  const cfg = LEVEL_CONFIGS[Math.min(state.level, LEVEL_CONFIGS.length-1)];
+  state.timer = setInterval(()=>{
+    state.timeLeft--;
+    document.getElementById('stat-timer').textContent = state.timeLeft;
+    const pct = (state.timeLeft / cfg.timeLimit) * 100;
+    const bar = document.getElementById('timer-bar');
+    bar.style.width      = pct + '%';
+    bar.style.background = pct > 50 ? 'var(--glow-green)'
+                         : pct > 25 ? 'var(--glow-amber)'
+                                    : 'var(--glow-red)';
+    if (state.timeLeft <= 0) endRound(false, true);
+  }, 1000);
+}
+
+function startAngerTick() {
+  state.angerTick = setInterval(()=>{
+    state.houses.forEach(h=>{
+      if (h.rioted) return;
+      if (!h.powered) {
+        h.anger = Math.min(10, h.anger + h.angerRate * 0.4);
+        if (h.anger >= h.riotThresh) {
+          h.rioted  = true;
+          h.powered = false;
+          state.riots++;
+          addLog(`🔥 RIOT at ${h.name}!`, 'danger');
+          updateObjectives();
+          renderGrid();
+          if (state.riots >= 2) endRound(true);
+        }
+      } else {
+        h.anger = Math.max(0, h.anger - 0.2);
+      }
+    });
+
+    // Live-update only anger bars (avoid full re-render every tick)
+    state.houses.forEach((h,i)=>{
+      const bar = document.getElementById(`anger-${i}`);
+      if (bar) {
+        bar.setAttribute('width', Math.min(68, (h.anger/10)*68).toFixed(1));
+        bar.setAttribute('fill', h.anger>7 ? '#e03c3c' : h.anger>4 ? '#f5a623' : '#5a6880');
+      }
+    });
+  }, 600);
+}
+
+// ================================================================
+// GAME FLOW
+// ================================================================
+function startGame() {
+  document.getElementById('overlay').style.display = 'none';
+  state.running = true;
+  document.getElementById('event-log').innerHTML = '';
+  addLog('Power grid online. Route power now!', 'good');
+  addLog('Taverns are already restless.', 'warn');
+  buildLevel(state.level);
+  startTimer();
+  startAngerTick();
+}
+
+function endRound(rioted=false, timedOut=false) {
+  if (!state.running) return;
+  state.running = false;
+  clearInterval(state.timer);
+  clearInterval(state.angerTick);
+
+  const cfg          = LEVEL_CONFIGS[Math.min(state.level, LEVEL_CONFIGS.length-1)];
+  const poweredCount = state.houses.filter(h=>h.powered).length;
+  const hospitalOk   = state.houses.find(h=>h.name==='Hospital')?.powered ?? true;
+  const underCap     = getAllocatedMW() <= getAvailableMW();
+  let   passed       = !rioted && state.riots < 2 && poweredCount >= cfg.requiredPowered;
+
+  let levelScore = 0;
+  if (passed) {
+    if (hospitalOk) levelScore += SCORE.hospital;
+    levelScore += poweredCount * SCORE.perHouse;
+    if (underCap)  levelScore += SCORE.underCap;
+    levelScore += state.timeLeft * SCORE.perSecLeft;
+    state.score += levelScore;
+    document.getElementById('stat-score').textContent = state.score;
+  }
+
+  const ol  = document.getElementById('overlay');
+  const box = document.getElementById('overlay-box');
+  ol.style.display = 'flex';
+  const joke = JOKES[Math.floor(Math.random() * JOKES.length)];
+
+  if (passed) {
+    state.level++;
+    const isLast = state.level >= LEVEL_CONFIGS.length;
+    box.innerHTML = `
+      <div class="overlay-title" style="color:var(--glow-green)">⚡ POWERED!</div>
+      <div class="level-badge">LEVEL ${state.level} COMPLETE</div>
+      <div class="joke-line">${joke}</div>
+      <div class="score-grid">
+        <div class="score-cell">
+          <div class="score-val" style="color:var(--glow-amber)">${levelScore}</div>
+          <div class="score-lbl">POINTS</div>
+        </div>
+        <div class="score-cell">
+          <div class="score-val" style="color:var(--glow-blue)">${poweredCount}/${state.houses.length}</div>
+          <div class="score-lbl">POWERED</div>
+        </div>
+      </div>
+      ${isLast
+        ? `<p style="font-size:13px;color:var(--glow-green);margin-bottom:14px">You've mastered load shedding. Eskom is calling.</p>
+           <button class="btn btn-primary" onclick="resetGame()">PLAY AGAIN</button>`
+        : `<button class="btn btn-primary" onclick="nextLevel()">NEXT LEVEL →</button>`
+      }
+    `;
+    if (isLast) state.level = 0;
+  } else {
+    const reason = rioted ? 'RIOTS ERUPTED' : timedOut ? "TIME'S UP" : 'OBJECTIVES FAILED';
+    box.innerHTML = `
+      <div class="overlay-title" style="color:var(--glow-red)">BLACKOUT</div>
+      <div class="level-badge" style="background:var(--glow-red)">${reason}</div>
+      <div class="joke-line">${joke}</div>
+      <p style="font-size:13px;color:var(--muted);line-height:1.6;margin-bottom:16px">
+        ${rioted ? 'Riots broke out. Power critical zones first!'
+                 : timedOut ? 'The neighbourhood sat in the dark too long.'
+                            : 'Not enough houses powered. Rethink your allocation.'}
+        <br><br>Total score: <span style="color:var(--glow-amber);font-family:'Share Tech Mono'">${state.score}</span>
+      </p>
+      <button class="btn btn-danger" onclick="retryLevel()" style="margin-bottom:8px">TRY AGAIN</button>
+      <button class="btn btn-ghost"  onclick="resetGame()">RESTART</button>
+    `;
+  }
+}
+
+function nextLevel() {
+  document.getElementById('overlay').style.display = 'none';
+  state.running = true;
+  document.getElementById('event-log').innerHTML = '';
+  addLog(`Level ${state.level + 1} — it only gets worse.`, 'warn');
+  buildLevel(state.level);
+  startTimer();
+  startAngerTick();
+}
+
+function retryLevel() {
+  document.getElementById('overlay').style.display = 'none';
+  state.running = true;
+  document.getElementById('event-log').innerHTML = '';
+  addLog('Retry. Eskom is judging you.', 'warn');
+  buildLevel(state.level);
+  startTimer();
+  startAngerTick();
+}
+
+function resetGame() {
+  state.score = 0;
+  state.level = 0;
+  document.getElementById('stat-score').textContent = '0';
+  showStartScreen();
+}
+
+function showStartScreen() {
+  const ol  = document.getElementById('overlay');
+  const box = document.getElementById('overlay-box');
+  ol.style.display = 'flex';
+  box.innerHTML = `
+    <div class="overlay-title">LOAD<span style="color:var(--glow-red)">SHED</span></div>
+    <div class="level-badge">ESKOM CRISIS SIMULATOR</div>
+    <div class="joke-line">${JOKES[Math.floor(Math.random() * JOKES.length)]}</div>
+    <div class="overlay-sub">
+      Click power sources to activate them.<br>
+      Click houses to route power.<br>
+      Prioritize hospitals &amp; schools.<br>
+      Don't let anger meters fill — riots cost you!
+    </div>
+    <button class="btn btn-primary" onclick="startGame()">FLIP THE SWITCH ⚡</button>
+  `;
+}
+
+function showHelp() {
+  const ol  = document.getElementById('overlay');
+  const box = document.getElementById('overlay-box');
+  ol.style.display = 'flex';
+  box.innerHTML = `
+    <div class="overlay-title" style="font-size:24px;margin-bottom:10px">HOW TO PLAY</div>
+    <div style="text-align:left;font-size:12px;line-height:2;color:var(--text);margin-bottom:16px">
+      <strong style="color:var(--glow-amber)">⚡ Power Sources (left)</strong><br>
+      Click to toggle on/off. Koeberg starts active. Medupi is offline (as per tradition).<br><br>
+      <strong style="color:var(--glow-amber)">🏠 Houses (grid)</strong><br>
+      Click to route power. Each draws MW. Red anger bar fills when dark — riot if full!<br><br>
+      <strong style="color:var(--glow-amber)">🏥 Critical Services</strong><br>
+      Gold border = critical. Always power hospital/school first.<br><br>
+      <strong style="color:var(--glow-amber)">🔥 Riots</strong><br>
+      2 riots = game over. Taverns riot fastest. Police stations almost never riot.
+    </div>
+    <button class="btn btn-primary" onclick="closeHelp()">GOT IT ✓</button>
+  `;
+}
+
+function closeHelp() {
+  if (state.running) {
+    document.getElementById('overlay').style.display = 'none';
+  } else {
+    showStartScreen();
+  }
+}
+
+// ================================================================
+// INIT
+// ================================================================
+buildLevel(0);
+updateCapacityUI();
+</script>
+</body>
+</html>
